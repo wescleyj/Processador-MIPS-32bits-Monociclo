@@ -1,105 +1,102 @@
-# Prática 9: Instruções de Desvio (BEQ e J) - Guia de Teste
+# Processador MIPS Monociclo em Verilog
 
-Este documento descreve o roteiro de execução para validar as instruções de desvio `beq` e `j` no processador MIPS implementado.
+Este repositório contém a implementação completa de um processador MIPS de ciclo único (Single-Cycle), desenvolvido em Verilog HDL. O projeto foi consolidado a partir de atividades práticas da disciplina de Laboratório de Arquitetura e Organização de Computadores I (CEFET-MG).
 
-## 1. Configuração Inicial
+O processador implementa uma arquitetura Harvard (memórias de instrução e dados separadas) e suporta um subconjunto fundamental do conjunto de instruções MIPS32.
 
-Antes de iniciar a execução, os seguintes valores devem ser configurados:
+## Características da Arquitetura
 
-### Registradores Iniciais
+* **Tipo:** Processador Monociclo (Single-Cycle).
+* **Largura de Dados:** 32 bits.
+* **Memória:** Arquitetura Harvard (Instruction Memory e Data Memory separadas).
+* **Banco de Registradores:** 32 registradores de 32 bits (R0 a R31).
+* **ULA:** Suporte a operações aritméticas (soma, subtração), lógicas (AND, OR) e comparação (SLT).
+* **Controle:** Unidade de Controle Principal e Controle da ULA decodificando Opcode e Funct.
 
-- **$8**: 5
-- **$9**: 5
-- **$10**: 1
-- **$12**: 4
+## Conjunto de Instruções Suportado (ISA)
 
-### Programa a ser Executado
+O processador suporta as seguintes instruções:
 
-O programa a seguir será executado para testar as instruções de desvio:
+| Tipo | Instrução | Opcode (Hex) | Funct (Hex) | Descrição |
+| :--- | :--- | :--- | :--- | :--- |
+| **R-Type** | `add` | 00 | 20 | Soma registradores |
+| | `sub` | 00 | 22 | Subtrai registradores |
+| | `and` | 00 | 24 | E lógico bit a bit |
+| | `or` | 00 | 25 | OU lógico bit a bit |
+| | `slt` | 00 | 2A | Set on Less Than |
+| **I-Type** | `lw` | 23 | - | Load Word (Memória -> Reg) |
+| | `sw` | 2B | - | Store Word (Reg -> Memória) |
+| | `beq` | 04 | - | Branch on Equal |
+| | `addi` | 08 | - | Add Immediate |
+| **J-Type** | `j` | 02 | - | Jump incondicional |
 
-| Endereço | Instrução Assembly | Código Máquina (Hex) |
-| -------- | ------------------ | -------------------- |
-| 0        | `beq $8, $9, 1`    | `0x11090001`         |
-| 4        | `addi $8, $8, 2`   | `0x21080002`         |
-| 8        | `sw $8, 0($12)`    | `0xAD080000`         |
-| 12       | `lw $16, 0($12)`   | `0x8D100000`         |
-| 16       | `sub $8, $16, $10` | `0x021A4022`         |
-| 20       | `j 0`              | `0x08000000`         |
+## Estrutura dos Arquivos
 
----
+Os principais módulos Verilog do projeto são:
 
-## 2. Roteiro de Execução e Valores Esperados
+* **`TopProjeto.v`**: Módulo de topo para síntese em FPGA. Mapeia as I/Os do processador para os periféricos da placa (Displays de 7 segmentos, LEDs, Switches).
+* **`processador.v`**: Datapath principal. Instancia e conecta a Unidade de Controle, ULA, Memórias e Banco de Registradores.
+* **`controle.v`**: Unidade de Controle Principal. Gera sinais como `RegDst`, `ALUSrc`, `MemtoReg`, `RegWrite`, etc.
+* **`ALUControl.v`**: Decodifica o campo `funct` e gera o sinal de operação para a ULA.
+* **`ULA32bits.v`**: Unidade Lógica e Aritmética parametrizável.
+* **`bancoRegistradores.v`**: Banco de 32 registradores com leitura assíncrona e escrita síncrona.
+* **`instruction_memory.v`**: Memória de instruções (ROM) inicializada com o programa de teste.
+* **`data_memory.v`**: Memória de dados (RAM) para operações de Load/Store.
+* **`TopProjeto_tb.v`**: Testbench para validação funcional via simulação.
 
-A tabela a seguir detalha o estado do processador em cada ciclo de clock.
+## Simulação
 
-| PC     | Instrução          | `$8` | `$9` | `$10` | `$12` | `$16` | ReadData1 | ReadData2 | Zero | ALUResult | WriteDataMem | WriteDataRegs | Próximo PC |
-| ------ | ------------------ | ---- | ---- | ----- | ----- | ----- | --------- | --------- | ---- | --------- | ------------ | ------------- | ---------- |
-| **0**  | `beq $8, $9, 1`    | 5    | 5    | 1     | 4     | X     | 5         | 5         | 1    | X         | X            | X             | **8**      |
-| **8**  | `sw $8, 0($12)`    | 5    | 5    | 1     | 4     | X     | 5         | 4         | 0    | 4         | 5            | X             | **12**     |
-| **12** | `lw $16, 0($12)`   | 5    | 5    | 1     | 4     | X     | X         | 4         | 0    | 4         | X            | 5             | **16**     |
-| **16** | `sub $8, $16, $10` | 5    | 5    | 1     | 4     | 5     | 5         | 1         | 0    | 4         | X            | 4             | **20**     |
-| **20** | `j 0`              | 4    | 5    | 1     | 4     | 5     | X         | X         | X    | X         | X            | X             | **0**      |
-| **0**  | `beq $8, $9, 1`    | 4    | 5    | 1     | 4     | 5     | 4         | 5         | 0    | X         | X            | X             | **4**      |
-| **4**  | `addi $8, $8, 2`   | 4    | 5    | 1     | 4     | 5     | 4         | X         | 0    | 6         | X            | 6             | **8**      |
-| **8**  | `sw $8, 0($12)`    | 6    | 5    | 1     | 4     | 5     | 6         | 4         | 0    | 4         | 6            | X             | **12**     |
+O projeto inclui um testbench (`TopProjeto_tb.v`) e um script de automação para o ModelSim (`simulate.do`).
 
-### Análise da Execução
+### Pré-requisitos
+* ModelSim-Altera (ou equivalente).
 
-- **PC = 0:** `beq $8, $9, 1`
+### Executando a Simulação
+1.	Abra o ModelSim e navegue até o diretório do projeto.
+2.	Execute o script de simulação no console:
+	```tcl
+	do simulate.do
+	```
+3.	O script irá compilar todos os arquivos `.v`, carregar o testbench e configurar a janela de *Waveform* com os sinais relevantes (PC, Instrução, Registradores \$8, \$9, \$16 e saídas da ULA).
 
-  - Como `$8` (5) é igual a `$9` (5), o desvio é tomado.
-  - O `PC` salta para o endereço `8` (`PC+4 + 1*4`).
+## Implementação em FPGA
 
-- **PC = 8:** `sw $8, 0($12)`
+O projeto foi configurado para a placa **Altera DE2 (Cyclone II EP2C35F672C6)**.
 
-  - O valor de `$8` (5) é armazenado na memória no endereço contido em `$12` (4). `Mem[4]` agora é 5.
+### Pinagem e Interface
+* **Clock:** `CLOCK_50` (50MHz).
+* **Reset:** `SW[17]` (Reset global do processador).
+* **Clock Control:** `SW[0]` (Hold/Pause do divisor de clock).
+* **Displays 7-Seg:**
+    * `HEX7`: Exibe o nibble menos significativo do PC (Program Counter).
+    * `HEX6`: Exibe a operação da ULA (caracteres simbólicos: A=Add, E=And, O=Or, b=Sub, S=Slt).
+    * `HEX5`: Registrador de leitura 1 (bits 3-0).
+    * `HEX4`: Registrador de leitura 2 ou Imediato (bits 3-0).
+    * `HEX3` a `HEX0`: Resultado da escrita (WriteData).
 
-- **PC = 12:** `lw $16, 0($12)`
+### Síntese
+Utilize o arquivo `TopProjeto.qpf` (Quartus Project File) para abrir o projeto no Quartus II Web Edition (v13.0sp1 recomendado para Cyclone II).
 
-  - O valor da memória no endereço de `$12` (4), que é 5, é carregado em `$16`.
+## Programa de Teste Atual
 
-- **PC = 16:** `sub $8, $16, $10`
+A memória de instruções (`instruction_memory.v`) está pré-carregada com o seguinte programa assembly para validação das instruções de desvio (`beq`, `j`) e transferência de dados:
 
-  - `$8` é atualizado para `$16` (5) - `$10` (1) = 4.
+| Endereço | Instrução Assembly | Hexadecimal | Comentário |
+| :--- | :--- | :--- | :--- |
+| `0x00` | `beq $8, $9, 1` | `0x11090001` | Se $8 == $9, salta para PC+4+4 (Endereço 8) |
+| `0x04` | `addi $8, $8, 2` | `0x21080002` | Incrementa $8 (executado se o branch falhar) |
+| `0x08` | `sw $8, 0($12)` | `0xAD080000` | Salva $8 na memória |
+| `0x0C` | `lw $16, 0($12)` | `0x8D100000` | Lê da memória para $16 |
+| `0x10` | `sub $8, $16, $10` | `0x021A4022` | Subtração R-Type |
+| `0x14` | `j 0` | `0x08000000` | Loop infinito (volta para 0) |
 
-- **PC = 20:** `j 0`
+### Estado Inicial Esperado
+Para a execução correta deste teste, o banco de registradores (`bancoRegistradores.v`) inicializa:
+* `$8 = 5`
+* `$9 = 5`
+* `$10 = 1`
+* `$12 = 4`
 
-  - O processador salta incondicionalmente para o endereço `0`.
-
-- **PC = 0 (2ª vez):** `beq $8, $9, 1`
-
-  - Agora `$8` (4) é diferente de `$9` (5), então o desvio **não** é tomado.
-  - O `PC` avança para `4`.
-
-- **PC = 4:** `addi $8, $8, 2`
-
-  - A instrução que foi pulada na primeira iteração é executada.
-  - `$8` é atualizado para `$8` (4) + 2 = 6.
-
-- **PC = 8 (2ª vez):** `sw $8, 0($12)`
-  - O novo valor de `$8` (6) é armazenado em `Mem[4]`.
-
-O ciclo então se repete.
-
----
-
-## 3. Como Testar na Placa FPGA
-
-### Mapeamento de Pinos
-
-- **SW[17]:** Reset Global
-- **SW[0]:** Hold Clock (segura em 0)
-- **LEDR[0]:** Clock dividido
-- **HEX7:** PC[3:0]
-- **HEX6:** Operação da ULA
-- **HEX5:** ReadData1[3:0]
-- **HEX4:** ReadData2[3:0] ou Imm[3:0]
-- **HEX3..0:** WriteData / Resultado
-
-### Passo a Passo
-
-1. **Compile e grave** o projeto na placa.
-2. **Resete o sistema** usando o `SW[17]`.
-3. **Libere o clock** com `SW[0]` e observe a sequência de execução nos displays, comparando com a tabela de valores esperados.
-
-**Alunos:** Rafael Eustáquio e Wescley Júnior
+## Autores
+* **Rafael Eustáquio**
+* **Wescley Júnior**

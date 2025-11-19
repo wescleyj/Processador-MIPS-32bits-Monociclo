@@ -1,0 +1,1482 @@
+================================================================================
+CONCATENAÇÃO DE TODOS OS ARQUIVOS VERILOG - PRÁTICA 8
+Alunos: Rafael Eustáquio e Wescley Júnior
+Data: 19/11/2025 10:30:27
+Diretório: /home/rafael/Desktop/praticas-laoc1-mips/pratica9_WescleyJ_RafaelEustaquio
+================================================================================
+
+
+################################################################################
+# ARQUIVO: adder32bits.v
+################################################################################
+
+module adder32bits#(parameter WIDTH = 32)(op1, op2, op3, cout, overflow, sum);
+	input [WIDTH-1:0]op1, op2;
+	input op3;
+	output [WIDTH - 1:0]sum;
+	output cout, overflow;
+
+	wire [WIDTH:0] carry;
+	
+	assign carry[0] = op3;
+	assign cout = carry[WIDTH];
+	assign overflow = carry[WIDTH] ^ carry[WIDTH-1];
+	
+	genvar i;
+	generate
+		for (i = 0; i < WIDTH; i = i+1)
+		begin : soma
+			// module fulladder1b (A, B, TE, s, ts);
+				fulladder1bit somaloop(op1[i], op2[i], carry[i], sum[i], carry[i+1]);
+		end
+	endgenerate
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: ALUControl.v
+################################################################################
+
+/*
+	Alunos: Rafael Eustáquio e Wescley Júnior
+	Prática 9
+	Módulo: ALUControl
+	Data: 19/11/2025
+*/
+
+module ALUControl (
+    input [5:0] funct,
+    input [1:0] ALUOp,
+    output reg [2:0] operation
+);
+
+    // Mapeamento de ALUOp
+    localparam ALUOP_LW_SW = 2'b00;
+    localparam ALUOP_BEQ   = 2'b01;
+    localparam ALUOP_RTYPE = 2'b10;
+
+    // Mapeamento do campo funct para instruções R-type
+    localparam FUNCT_ADD = 6'b100000;
+    localparam FUNCT_SUB = 6'b100010;
+    localparam FUNCT_AND = 6'b100100;
+    localparam FUNCT_OR  = 6'b100101;
+    localparam FUNCT_SLT = 6'b101010;
+
+    // Mapeamento das operações da ULA
+    localparam ULA_AND = 3'b000;
+    localparam ULA_OR  = 3'b001;
+    localparam ULA_ADD = 3'b010;
+    localparam ULA_SUB = 3'b110;
+    localparam ULA_SLT = 3'b111;
+
+    always @(*) begin
+        case (ALUOp)
+            ALUOP_LW_SW: begin // lw/sw/addi
+                operation = ULA_ADD;
+            end
+            ALUOP_BEQ: begin // beq
+                operation = ULA_SUB;
+            end
+            ALUOP_RTYPE: begin // Instruções R-type
+                case (funct)
+                    FUNCT_ADD: operation = ULA_ADD;
+                    FUNCT_SUB: operation = ULA_SUB;
+                    FUNCT_AND: operation = ULA_AND;
+                    FUNCT_OR:  operation = ULA_OR;
+                    FUNCT_SLT: operation = ULA_SLT;
+                    default:   operation = 3'bxxx; // Operação indefinida
+                endcase
+            end
+            default: begin
+                operation = 3'bxxx; // ALUOp indefinido
+            end
+        endcase
+    end
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: aluop_7seg.v
+################################################################################
+
+/*
+ * Módulo: aluop_7seg
+ * Descrição: Converte ALUOp[2:0] para padrão de 7 segmentos (ativo em 0)
+ * Mapeamento sugerido:
+ *   000 (AND) -> "E"
+ *   001 (OR)  -> "O" (usa padrão do dígito 0)
+ *   010 (ADD) -> "A"
+ *   110 (SUB) -> "b"
+ *   111 (SLT) -> "S" (aproximação do dígito 5)
+ *   default   -> '-' (apenas segmento central)
+ */
+module aluop_7seg(
+    input  [2:0] aluop,
+    output reg [0:6] seg
+);
+    always @(*) begin
+        case (aluop)
+            3'b000: seg = 7'b0110000; // E
+            3'b001: seg = 7'b0000001; // O (0)
+            3'b010: seg = 7'b0001000; // A
+            3'b110: seg = 7'b1100000; // b
+            3'b111: seg = 7'b0100100; // S (5)
+            default: seg = 7'b1111110; // '-'
+        endcase
+    end
+endmodule
+
+
+################################################################################
+# ARQUIVO: and1bit.v
+################################################################################
+
+module and1bit(A, B, s);
+input A, B;
+output s;
+
+assign s = A & B;
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: and32bits.v
+################################################################################
+
+module and32bits#(parameter WIDTH = 32)(op1, op2, s);
+	input [WIDTH-1:0]op1, op2;
+	output [WIDTH-1:0]s;
+		
+	genvar i;
+	generate
+		for (i = 0; i < WIDTH; i = i+1)
+		begin : and32
+			// module AND(A, B, s);
+				and1bit andloop(op1[i], op2[i], s[i]);
+		end
+	endgenerate
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: bancoRegistradores.v
+################################################################################
+
+/*
+	Alunos: Rafael Eustáquio e Wescley Júnior
+	Prática 5
+	Módulo: bancoRegistradores
+	Data: 20/10/2025
+*/
+
+/*
+	Implementação do Banco de Registradores
+	Permite parametrizar o número de registradores eo tamanho de cada registrador	
+*/
+module bancoRegistradores#(
+	parameter WIDTH = 32,			// WIDTH de cada registrador em bits
+	parameter REG_NUM = 32,			// número de registradores
+	parameter ADDRESS_SIZE = 5		// tamanho do endereço dos registradores em bits = log2(REG_NUM)
+)(
+	input [ADDRESS_SIZE-1:0] Read1, Read2, WriteReg,
+	input [WIDTH-1:0] WriteData,
+	input RegWrite, clock, reset,
+	output [WIDTH-1:0] Data1, Data2
+);
+
+reg [WIDTH-1:0] registers [0:REG_NUM-1];	// vetor de registradores
+
+// leitura dos registradores; ocorre de forma assíncrona
+assign Data1 = registers[Read1];
+assign Data2 = registers[Read2];
+
+// escrita do re@gistrador; com reset assíncrono
+always @(posedge clock or posedge reset) begin: WRITE_BLOCK
+	integer j;
+	if (reset) begin
+		// Zera todos e reconfigura valores de teste como no initial
+		for (j = 0; j < REG_NUM; j = j + 1) begin
+			registers[j] <= {WIDTH{1'b0}};
+		end
+		// Inicializa registradores para teste
+		registers[8] <= 32'd5; // R[8] = 5
+		registers[9] <= 32'd5; // R[9] = 5
+		registers[10] <= 32'd1; // R[10] = 1
+		registers[12] <= 32'd4; // R[12] = 4
+		
+	end else if(RegWrite) begin
+		registers[WriteReg] <= WriteData;
+	end
+end
+
+endmodule
+
+################################################################################
+# ARQUIVO: contadorPC.v
+################################################################################
+
+/*
+	Alunos: Rafael Eustáquio e Wescley Júnior
+	Prática 6
+	Módulo: processafor
+	Data: 22/10/2025
+*/
+
+module contadorPC#(
+    parameter WIDTH = 32
+)(
+    input clock,
+    input reset,
+    input [WIDTH - 1:0] PC_next,
+    output reg [WIDTH - 1:0] PC,
+    output [WIDTH-1:0] PC_plus4
+);
+
+    wire [WIDTH - 1:0] soma4_adder_sum;
+    wire soma4_adder_cout, soma4_adder_overflow;
+
+    // value 4 as a WIDTH-bit vector
+    wire [WIDTH-1:0] four = {{(WIDTH-3){1'b0}}, 3'd4};
+
+    adder32bits #(.WIDTH(WIDTH)) SOMA4(
+        .op1(PC),
+        .op2(four),
+        .op3(1'b0),
+        .cout(soma4_adder_cout),
+        .overflow(soma4_adder_overflow),
+        .sum(soma4_adder_sum)
+    );
+
+    assign PC_plus4 = soma4_adder_sum;
+
+    initial begin
+        PC = {WIDTH{1'b0}};
+    end
+
+    always@(posedge clock or posedge reset) begin
+        if (reset) begin
+            PC <= {WIDTH{1'b0}};
+        end else begin
+            PC <= PC_next;        
+        end
+    end
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: controle.v
+################################################################################
+
+/*
+Alunos: Rafael Eustáquio e Wescley Júnior
+Prática 7
+Módulo: controle
+Data: 05/11/2025
+*/
+
+module controle(
+input [5:0] op,
+output RegDst,
+output ALUSrc,
+output MemToReg,
+output RegWrite,
+output MemRead,
+output MemWrite,
+output Branch,
+output ALUOp1,
+output ALUOp0,
+output Jump
+);
+
+wire is_r_format = (~op[5]) & (~op[4]) & (~op[3]) & (~op[2]) & (~op[1]) & (~op[0]);
+wire is_lw = (op[5]) & (~op[4]) & (~op[3]) & (~op[2]) & (op[1]) & (op[0]);
+wire is_sw = (op[5]) & (~op[4]) & (op[3]) & (~op[2]) & (op[1]) & (op[0]);
+wire is_beq = (~op[5]) & (~op[4]) & (~op[3]) & (op[2]) & (~op[1]) & (~op[0]);
+wire is_addi = (~op[5]) & (~op[4]) & (op[3]) & (~op[2]) & (~op[1]) & (~op[0]);
+wire is_jump = (~op[5]) & (~op[4]) & (~op[3]) & (~op[2]) & (op[1]) & (~op[0]);
+
+assign Jump = is_jump;
+assign RegDst = is_r_format;
+assign ALUSrc = is_lw | is_sw | is_addi;
+assign MemToReg = is_lw;
+assign RegWrite = is_r_format | is_lw | is_addi;
+assign MemRead = is_lw;
+assign MemWrite = is_sw;
+assign Branch = is_beq;
+assign ALUOp1 = is_r_format;
+assign ALUOp0 = is_beq;
+endmodule
+
+################################################################################
+# ARQUIVO: data_memory.v
+################################################################################
+
+/*
+	Aluno: Rafael Eustáquio e Wescley Júnior
+	Prática 4
+	Módulo: data_memory
+	Data: 14/10/2025
+*/
+
+/*
+	Implementação da memória de dados
+	. Endereça a memória por bytes
+	. Assume que as words terão tamanhos que são potências de dois
+	. Assume que todos os endereços recebidos estão alinhados
+*/
+module data_memory#(
+	parameter MEMORY_SIZE = 64,				// Tamanho total em bytes
+	parameter ADDRESS_SIZE = 6				// Numero de bits do endereço -> log2(MEMORY_SIZE)
+)(
+	input [ADDRESS_SIZE-1:0] address,
+	input memWrite, memRead, clock, reset,
+	input [31:0] writeData,
+	output [31:0] readData
+);
+	// aqui está a memória, um array de registradores, cada um guardando um byte
+	reg [7:0] memory [0:MEMORY_SIZE-1];
+
+	// constroi o endereço de cada byte da palavra
+	wire [ADDRESS_SIZE-1:0] first_byte_addr = address;
+	wire [ADDRESS_SIZE-1:0] second_byte_addr = address+1;
+	wire [ADDRESS_SIZE-1:0] third_byte_addr = address+2;
+	wire [ADDRESS_SIZE-1:0] fourth_byte_addr = address+3;
+
+	// Assign único para readData
+	assign readData = {memory[first_byte_addr], memory[second_byte_addr], memory[third_byte_addr], memory[fourth_byte_addr]};
+
+	always@(posedge clock or posedge reset) begin: DataMemory
+		integer k;
+		if (reset) begin
+			// coloca todos os bytes em zero
+			for (k = 0; k < MEMORY_SIZE; k = k + 1) begin
+				memory[k] <= 8'b0;
+			end
+			// Inicializa com valores de teste
+            memory[0] <= 8'h00; 
+            memory[1] <= 8'h00; 
+            memory[2] <= 8'h00; 
+            memory[3] <= 8'h10; 
+            
+            memory[4] <= 8'h00; 
+            memory[5] <= 8'h00; 
+            memory[6] <= 8'h00; 
+            memory[7] <= 8'h00;
+		end else if(memWrite) begin
+			memory[first_byte_addr] <= writeData[31:24];
+			memory[second_byte_addr] <= writeData[23:16];
+			memory[third_byte_addr] <= writeData[15:8];
+			memory[fourth_byte_addr] <= writeData[7:0];
+		end
+	end
+endmodule
+
+
+################################################################################
+# ARQUIVO: divisorFrequencia.v
+################################################################################
+
+/*
+    Alunos: Rafael Eustáquio e Wescley Júnior
+    Prática 8
+    Módulo: divisorFrequencia
+    Data: 18/11/2025
+*/
+
+/*
+    Divisor de Frequência
+    Divide o clock de entrada por MAX_COUNT
+    
+    IMPORTANTE PARA SIMULAÇÃO:
+    - Para síntese na placa: MAX_COUNT = 25_000_000 (1 Hz)
+    - Para simulação: MAX_COUNT = 4 (clock rápido para testbench)
+*/
+module divisorFrequencia #(
+    // ALTERE ESTE VALOR CONFORME O USO:
+    // Simulação: 4
+    // Placa FPGA: 25_000_000
+    parameter MAX_COUNT = 25_000_000  // <<<< ALTERADO PARA SIMULAÇÃO
+)(
+    input clock_in,
+    input reset,
+    output reg clock_out
+);
+
+reg [31:0] counter;
+
+always @(posedge clock_in or posedge reset) begin
+    if (reset) begin
+        counter <= 32'd0;
+        clock_out <= 1'b0;
+    end else begin
+        if (counter >= MAX_COUNT - 1) begin
+            counter <= 32'd0;
+            clock_out <= ~clock_out;
+        end else begin
+            counter <= counter + 1;
+        end
+    end
+end
+
+endmodule
+
+################################################################################
+# ARQUIVO: Extensor16_32.v
+################################################################################
+
+module Extensor16_32(A, s);
+	input [15:0]A;
+	output [31:0]s;
+
+	assign s = {{16{A[15]}}, A};
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: fulladder1bit.v
+################################################################################
+
+module fulladder1bit(A, B, TE, s, ts);
+ 
+input  A, B, TE;
+output s, ts;
+
+assign s = (A ^ B) ^ TE;
+assign ts = (A & B) | (A & TE) | (B & TE);
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: hex_display.v
+################################################################################
+
+/*
+	Módulo Auxiliar: Decodificador Binário para Display de 7 Segmentos
+	Descrição: Converte um número de 4 bits para o seu padrão hexadecimal.
+*/
+
+module hex_display(in, out);
+	input [3:0] in;
+	output reg [0:6] out;
+
+	always @(in)
+	begin
+		 case (in)
+			4'b0000: out = 7'b0000001;
+			4'b0001: out = 7'b1001111;
+			4'b0010: out = 7'b0010010;
+			4'b0011: out = 7'b0000110;
+			4'b0100: out = 7'b1001100;
+			4'b0101: out = 7'b0100100;
+			4'b0110: out = 7'b0100000;
+			4'b0111: out = 7'b0001111;
+			4'b1000: out = 7'b0000000;
+			4'b1001: out = 7'b0000100;
+			4'b1010: out = 7'b0001000;
+			4'b1011: out = 7'b1100000;
+			4'b1100: out = 7'b0110001;
+			4'b1101: out = 7'b1000010;
+			4'b1110: out = 7'b0110000;
+			4'b1111: out = 7'b0111000;
+		endcase
+	end
+endmodule
+
+################################################################################
+# ARQUIVO: instruction_memory.v
+################################################################################
+
+/*
+	Aluno: Rafael Eustáquio e Wescley Júnior
+	Prática 4/6
+	Módulo: instruction_memory
+	Data: 14/10/2025 (atualizado)
+*/
+
+/*
+	Implementação da memória de instruções como memória byte-endereçada.
+	- Endereça por bytes (8 bits)
+	- Lê 4 bytes "em paralelo" e monta uma word de 32 bits (big-endian)
+	- Assume que os endereços recebidos estão alinhados em palavra (múltiplos de 4)
+*/
+module instruction_memory#(
+	parameter MEMORY_SIZE = 64,                // Tamanho total em bytes
+	parameter ADDRESS_SIZE = 6,                // Numero de bits do endereço -> log2(MEMORY_SIZE)
+	parameter WORD_SIZE = 32                   // Tamanho de cada palavra em bits
+)(
+	input [ADDRESS_SIZE-1:0] read_address,     // endereço em bytes
+	input clock,
+	output [WORD_SIZE-1:0] instruction
+);
+	localparam BYTES_PER_WORD = WORD_SIZE / 8;
+
+	// Memória byte-endereçada (cada posição guarda 8 bits)
+	reg [7:0] memory [0:MEMORY_SIZE-1];
+	
+	// Instruções de teste como constantes (fora do bloco initial)
+	localparam [31:0] INST0 = 32'b00010001000010010000000000000001; // beq $8, $9, 1 (Endereço 0)
+	localparam [31:0] INST1 = 32'b00100001000010000000000000000010; // addi $8, $8, 2 (Endereço 4)
+	localparam [31:0] INST2 = 32'b10101101100010000000000000000000; // sw $8, 0($12) (Endereço 8)
+	localparam [31:0] INST3 = 32'b10001101100100000000000000000000; // lw $16, 0($12) (Endereço 12)
+	localparam [31:0] INST4 = 32'b00000010000010100100000000100010; // sub $8, $16, $10 (Endereço 16)
+	localparam [31:0] INST5 = 32'b00001000000000000000000000000000; // j 0 (Endereço 20)
+
+	// Base do endereço da palavra (assume-se alinhado)
+	wire [ADDRESS_SIZE-1:0] base = read_address;
+
+	// Leitura assíncrona: junta 4 bytes em ordem big-endian
+		assign instruction = { memory[base + 0], memory[base + 1], memory[base + 2], memory[base + 3] };
+
+	// Inicialização da memória de instruções com instruções de teste
+	initial begin: INICIALIZACAO
+		integer i;
+		for(i = 0; i < MEMORY_SIZE; i = i+1) begin
+			memory[i] = 8'b0;
+		end
+
+		// Instruções de teste pré-carregadas (big-endian por byte)
+
+		// Instrução 1 (endereço 0): LW $8, 0($16)
+		// opcode[31:26]=100011, rs[25:21]=10000, rt[20:16]=01000, immediate[15:0]=0000000000000000
+		memory[0] = INST0[31:24];
+		memory[1] = INST0[23:16];
+		memory[2] = INST0[15:8];
+		memory[3] = INST0[7:0];
+
+		// Instrução 2 (endereço 4): SW $9, 0($16)
+		// opcode[31:26]=101011, rs[25:21]=10000, rt[20:16]=01001, immediate[15:0]=0000000000000000
+		memory[4] = INST1[31:24];
+		memory[5] = INST1[23:16];
+		memory[6] = INST1[15:8];
+		memory[7] = INST1[7:0];
+
+		// Instrução 3 (endereço 8): ADD $8, $16, $9
+		// opcode[31:26]=000000, rs[25:21]=10000, rt[20:16]=01001, rd[15:11]=01000, shamt[10:6]=00000, funct[5:0]=100000
+		memory[8] = INST2[31:24];
+		memory[9] = INST2[23:16];
+		memory[10] = INST2[15:8];
+		memory[11] = INST2[7:0];
+
+		// Instrução 4 (endereço 12): SW $8, 4($16)
+		// opcode[31:26]=101011, rs[25:21]=10000, rt[20:16]=01000, immediate[15:0]=0000000000000100
+		memory[12] = INST3[31:24];
+		memory[13] = INST3[23:16];
+		memory[14] = INST3[15:8];
+		memory[15] = INST3[7:0];
+
+		// Instrução 5 (endereço 16): LW $9, 4($16)
+		// opcode[31:26]=100011, rs[25:21]=10000, rt[20:16]=01001, immediate[15:0]=0000000000000100
+		memory[16] = INST4[31:24];
+		memory[17] = INST4[23:16];
+		memory[18] = INST4[15:8];
+		memory[19] = INST4[7:0];
+
+		// Instrução 6 (endereço 20): J 0
+		// opcode[31:26]=000010, address[25:0]=00000000000000000000000000
+		memory[20] = INST5[31:24];
+		memory[21] = INST5[23:16];
+		memory[22] = INST5[15:8];
+		memory[23] = INST5[7:0];
+	end
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: mux21bit.v
+################################################################################
+
+module mux21bit(I0, I1, S, s);
+input I0, I1, S;
+output s;
+
+assign s = (I0 & ~S) | (I1 & S);
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: mux232bits.v
+################################################################################
+
+module mux232bits#(parameter WIDTH = 32)(op1, op2, S, s);
+	input [WIDTH-1:0]op1, op2;
+	input S;
+	output [WIDTH-1:0]s;
+	
+	genvar i;
+	generate
+		for (i = 0; i < WIDTH; i = i+1)
+		begin : mux2132b
+			// module MUX21(I0, I1, S, s);
+				mux21bit mux21loop(op1[i], op2[i], S, s[i]);
+		end
+	endgenerate
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: mux832bits.v
+################################################################################
+
+module mux832bits#(parameter WIDTH = 32)(I0, I1, I2, I3, I4, I5, I6, I7, S, s);
+	input [WIDTH-1:0] I0, I1, I2, I3, I4, I5, I6, I7;
+	input [2:0] S;
+	output [WIDTH-1:0] s;
+
+	wire [WIDTH-1:0]tmp[5:0];
+	
+	genvar i;
+	generate
+		for (i = 0; i < WIDTH; i = i+1)
+		begin : mux81
+			// module MUX2(I0, I1, S, s);
+			mux21bit MUX8001(I0[i], I1[i], S[0], tmp[0][i]);
+			mux21bit MUX8002(I2[i], I3[i], S[0], tmp[1][i]);
+			mux21bit MUX8003(I4[i], I5[i], S[0], tmp[2][i]);
+			mux21bit MUX8004(I6[i], I7[i], S[0], tmp[3][i]);
+			mux21bit MUX8011(tmp[0][i], tmp[1][i], S[1], tmp[4][i]);
+			mux21bit MUX8012(tmp[2][i], tmp[3][i], S[1], tmp[5][i]);
+			mux21bit MUX8101(tmp[4][i], tmp[5][i], S[2], s[i]);
+		end
+	endgenerate
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: or1bit.v
+################################################################################
+
+module or1bit(A, B, s);
+input A, B;
+output s;
+
+assign s = A | B;
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: or32bits.v
+################################################################################
+
+module or32bits#(parameter WIDTH = 32)(op1, op2, s);
+	input [WIDTH-1:0]op1, op2;
+	output [WIDTH-1:0]s;
+		
+	genvar i;
+	generate
+		for (i = 0; i < WIDTH; i = i+1)
+		begin : or32
+			// module AND(A, B, s);
+				or1bit orloop(op1[i], op2[i], s[i]);
+		end
+	endgenerate
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: processador.v
+################################################################################
+
+/*
+	Alunos: Rafael Eustáquio e Wescley Júnior
+	Prática 6
+	Módulo: processador
+	Data: 22/10/2025
+*/
+
+module processador#(
+    parameter INSTRUCTION_MEMORY_SIZE = 64,     // instruction memory size in bytes
+    parameter DATA_MEMORY_SIZE = 64             // data memory size in bytes
+)
+(
+    input clock,
+    input reset,
+    output [31:0] write_data_out,
+    output [31:0] pc_out,
+    output [31:0] read1_out,
+    output [31:0] read2_out,
+    output [31:0] imm_out,
+    output alu_src,
+    output [2:0] operation
+);
+
+localparam WIDTH = 32;
+
+wire [WIDTH-1:0] PC;
+wire [WIDTH-1:0] instruction;
+
+// Partitionate instruction
+wire [5:0] opcode = instruction[31:26];
+wire [4:0] rs = instruction[25:21];
+wire [4:0] rt = instruction[20:16];
+wire [4:0] rd = instruction[15:11];
+wire [5:0] funct = instruction[5:0];
+wire [15:0] const_or_addr = instruction[15:0];
+wire [25:0] jump_shift_addr = instruction[25:0];
+
+// Sinais de controle
+wire RegDst;
+wire ALUSrc;
+wire MemToReg;
+wire RegWrite;
+wire MemRead;
+wire MemWrite;
+wire Branch;
+wire ALUOp1;
+wire ALUOp0;
+wire Jump;
+
+wire [1:0] ALUOp = {ALUOp1, ALUOp0};
+
+// Fios adicionais
+wire [4:0] mux_write_reg_out;
+wire [WIDTH-1:0] read_data1, read_data2;
+wire [WIDTH-1:0] extensor_sinal_out;
+wire [WIDTH-1:0] mux_alu_src_out;
+wire [WIDTH-1:0] alu_result_out;
+wire alu_zero_out, alu_overflow_out;
+wire [WIDTH-1:0] data_mem_read_data, mux_write_data_out;
+wire [WIDTH-1:0] PC_next, PC_plus4;
+wire [WIDTH-1:0] adder_branch_out, adder_branch_op2;
+wire adder_branch_cout, adder_branch_overflow;
+wire [WIDTH-1:0] mux_jump_vs_pc_out, mux_nextpc;
+
+// Constrói endereço final do jump 
+wire [WIDTH-1:0] jump_addr = {PC_plus4[31:28], jump_shift_addr[25:0], 2'b0 };
+assign adder_branch_op2 = {extensor_sinal_out[29:0] , 2'b0};
+
+/*
+    Unidade de controle principal
+*/
+controle controle_inst(
+    .op(opcode),
+    .RegDst(RegDst),
+    .ALUSrc(ALUSrc),
+    .MemToReg(MemToReg),
+    .RegWrite(RegWrite),
+    .MemRead(MemRead),
+    .MemWrite(MemWrite),
+    .Branch(Branch),
+    .ALUOp1(ALUOp1),
+    .ALUOp0(ALUOp0),
+    .Jump(Jump)
+);
+
+/* 
+    Unidade de controle ULA
+*/
+
+ALUControl ULA_control_inst(
+    .funct(funct),
+    .ALUOp(ALUOp),
+    .operation(operation)
+);
+
+/*  
+    Contador do PC
+*/
+contadorPC#(WIDTH) contadorPC_inst(
+    .clock(clock),
+    .reset(reset),
+    .PC_next(PC_next),
+    .PC(PC),
+    .PC_plus4(PC_plus4)
+);
+
+/* 
+    Memória de instruções
+ */
+instruction_memory#(
+    .MEMORY_SIZE(INSTRUCTION_MEMORY_SIZE)
+    ) instruction_memory_inst(
+    .read_address(PC[5:0]),
+	.clock(clock),
+	.instruction(instruction)
+);
+
+/* 
+    MUX para selecionar o write register
+ */
+mux232bits#(
+    .WIDTH(5)
+) mux_write_reg_inst(
+    .op1(rt), 
+    .op2(rd), 
+    .S(RegDst), 
+    .s(mux_write_reg_out)
+);
+
+
+/* 
+    Banco de registradores
+ */
+bancoRegistradores#(
+    .WIDTH(WIDTH)
+) bancoRegistradores_inst(
+    .Read1(rs),
+    .Read2(rt),
+    .WriteReg(mux_write_reg_out),
+    .WriteData(mux_write_data_out),
+    .RegWrite(RegWrite),
+    .clock(clock),
+    .reset(reset),
+    .Data1(read_data1),
+    .Data2(read_data2)
+);
+
+
+/* 
+    Extensor de sinal
+ */
+Extensor16_32 extensor16_32_inst(
+    .A(const_or_addr),
+    .s(extensor_sinal_out)
+);
+
+
+/* 
+    MUX para selecionar o segundo operando da ALU
+ */ 
+mux232bits#(
+    .WIDTH(WIDTH)
+) mux_alu_src_inst(
+    .op1(read_data2), 
+    .op2(extensor_sinal_out), 
+    .S(ALUSrc), 
+    .s(mux_alu_sr1c_out)
+);
+
+
+/* 
+    ULAla
+ */
+ULA32bits#(
+    .WIDTH(WIDTH)
+) ULA32bits_inst(
+    .a(read_data1),
+    .b(mux_alu_src_out),
+    .ALUop(operation),
+    .zero(alu_zero_out),
+    .result(alu_result_out),
+    .overflow(alu_overflow_out)
+);
+
+/*
+    Lógica de desvio (Branch)
+*/
+
+// BEQ
+
+assign pc_branch = alu_zero_out & Branch;
+
+// MUX para proximo PC (pc_branch é o seletor)
+
+mux232bits#(
+    .WIDTH(WIDTH)
+) mux_branch_inst(
+    .op1(PC_plus4),
+    .op2(adder_branch_out),
+    .S(pc_branch),
+    .s(mux_jump_vs_pc_out)
+);
+
+/* 
+    Memoria de dados
+*/
+
+data_memory #(
+    .MEMORY_SIZE(DATA_MEMORY_SIZE),
+    .ADDRESS_SIZE(6)
+) data_memory_inst(
+    .address(alu_result_out[5:0]),
+    .memWrite(MemWrite),
+    .memRead(MemRead),
+    .clock(clock),
+    .reset(reset),
+    .writeData(read_data2),
+    .readData(data_mem_read_data)
+);
+
+
+/* 
+    MUX para selecionar o writeData do banco de registradores
+ */ 
+mux232bits#(
+    .WIDTH(WIDTH)
+) mux_write_data(
+    .op1(alu_result_out), 
+    .op2(data_mem_read_data), 
+    .S(MemToReg), 
+    .s(mux_write_data_out)
+);
+
+adder32bits #(.WIDTH(WIDTH)) adder_branch_inst(
+    .op1(PC_plus4),
+    .op2(adder_branch_op2),
+    .op3(1'b0),
+    .cout(adder_branch_cout),
+    .overflow(adder_branch_overflow),
+    .sum(adder_branch_out)
+);
+
+/*
+    MUX para selecionar o próximo valor do PC
+*/
+mux232bits#(
+    .WIDTH(WIDTH)
+) mux_jump_inst(
+    .op1(mux_jump_vs_pc_out),
+    .op2(jump_addr),
+    .S(Jump),
+    .s(PC_next)
+);
+
+// export alu result to top module
+assign write_data_out = mux_write_data_out;
+
+// export internal signals for display
+assign pc_out = PC >> 2;
+assign read1_out = read_data1;
+assign read2_out = read_data2;
+assign imm_out = extensor_sinal_out;
+assign alu_src = ALUSrc;
+
+endmodule
+
+
+################################################################################
+# ARQUIVO: TopProjeto_tb.v
+################################################################################
+
+/*
+    Alunos: Rafael Eustáquio e Wescley Júnior
+    Prática 8
+    Módulo: TopProjeto_tb
+    Data: 18/11/2025
+    Descrição: Bancada de testes com valores PEQUENOS e LIMPOS (sem letras).
+               Memória = 0010, Registrador = 0005.
+*/
+
+`timescale 1ns / 1ps
+
+module TopProjeto_tb;
+
+    // --- Parâmetros do Teste ---
+    parameter CLK_PERIOD = 20;      // Período do clock de 50MHz (20ns)
+
+    // --- Sinais de Teste ---
+    reg CLOCK_50_tb;
+    reg [17:0] SW_tb;
+
+    // Saídas do DUT
+    wire [0:6] HEX0_tb, HEX1_tb, HEX2_tb, HEX3_tb, HEX4_tb, HEX5_tb, HEX6_tb, HEX7_tb;
+    wire [17:0] LEDR_tb;
+
+    // --- Variáveis de Controle do Testbench ---
+    integer test_count = 0;
+    integer error_count = 0;
+    integer instruction_num = 0;
+
+    // Instancia o TopProjeto (Device Under Test - DUT)
+    TopProjeto dut (
+        .CLOCK_50(CLOCK_50_tb),
+        .SW(SW_tb),
+        .HEX0(HEX0_tb), .HEX1(HEX1_tb), .HEX2(HEX2_tb), .HEX3(HEX3_tb),
+        .HEX4(HEX4_tb), .HEX5(HEX5_tb), .HEX6(HEX6_tb), .HEX7(HEX7_tb),
+        .LEDR(LEDR_tb)
+    );
+
+    // --- Gerador de Clock ---
+    initial begin
+        CLOCK_50_tb = 1'b0;
+        forever #(CLK_PERIOD / 2) CLOCK_50_tb = ~CLOCK_50_tb;
+    end
+
+    // --- Task: Converte segmentos 7-seg para valor hexadecimal ---
+    function [3:0] seg_to_hex;
+        input [0:6] seg;
+        begin
+            case (seg)
+                7'b0000001: seg_to_hex = 4'h0;
+                7'b1001111: seg_to_hex = 4'h1;
+                7'b0010010: seg_to_hex = 4'h2;
+                7'b0000110: seg_to_hex = 4'h3;
+                7'b1001100: seg_to_hex = 4'h4;
+                7'b0100100: seg_to_hex = 4'h5;
+                7'b0100000: seg_to_hex = 4'h6;
+                7'b0001111: seg_to_hex = 4'h7;
+                7'b0000000: seg_to_hex = 4'h8;
+                7'b0000100: seg_to_hex = 4'h9;
+                7'b0001000: seg_to_hex = 4'hA;
+                7'b1100000: seg_to_hex = 4'hB;
+                7'b0110001: seg_to_hex = 4'hC;
+                7'b1000010: seg_to_hex = 4'hD;
+                7'b0110000: seg_to_hex = 4'hE;
+                7'b0111000: seg_to_hex = 4'hF;
+                default: seg_to_hex = 4'hX;
+            endcase
+        end
+    endfunction
+
+    // --- Task: Lê o valor de 16 bits dos displays HEX3-0 ---
+    function [15:0] read_hex_display;
+        input dummy;
+        begin
+            read_hex_display = {seg_to_hex(HEX3_tb), seg_to_hex(HEX2_tb), 
+                               seg_to_hex(HEX1_tb), seg_to_hex(HEX0_tb)};
+        end
+    endfunction
+
+    // --- Task: Aguarda N ciclos do clock lento ---
+    task wait_slow_clocks;
+        input integer n_cycles;
+        integer i;
+        reg old_clock;
+        begin
+            for (i = 0; i < n_cycles; i = i + 1) begin
+                old_clock = dut.clock;
+                @(posedge dut.clock);
+                $display("   [Clock %0d] PC = 0x%08h", i+1, dut.PROCESSADOR.pc_out);
+            end
+        end
+    endtask
+
+    // --- Task: Aguarda N ciclos do clock rápido ---
+    task wait_fast_clocks;
+        input integer n_cycles;
+        integer i;
+        begin
+            for (i = 0; i < n_cycles; i = i + 1) begin
+                @(posedge CLOCK_50_tb);
+            end
+        end
+    endtask
+
+    // --- Task: Verifica um registrador do banco ---
+    task check_register;
+        input [4:0] reg_addr;
+        input [31:0] expected_value;
+        input [8*60:1] test_name;
+        reg [31:0] actual_value;
+        begin
+            test_count = test_count + 1;
+            actual_value = dut.PROCESSADOR.bancoRegistradores_inst.registers[reg_addr];
+            
+            if (actual_value !== expected_value) begin
+                error_count = error_count + 1;
+                $display("================================================================");
+                $display("[%0d] FAIL: %s", test_count, test_name);
+                $display("   Register:    $%0d", reg_addr);
+                $display("   Expected:    0x%08h", expected_value);
+                $display("   Actual:      0x%08h", actual_value);
+                $display("================================================================");
+            end else begin
+                $display("[%0d] PASS: %s", test_count, test_name);
+                $display("   Register $%0d = 0x%08h", reg_addr, actual_value);
+            end
+        end
+    endtask
+
+    // --- Task: Verifica uma posição da memória ---
+    task check_memory;
+        input [5:0] byte_addr;
+        input [31:0] expected_value;
+        input [8*60:1] test_name;
+        reg [31:0] actual_value;
+        begin
+            test_count = test_count + 1;
+            // Lê 4 bytes consecutivos da memória
+            actual_value = {dut.PROCESSADOR.data_memory_inst.memory[byte_addr],
+                           dut.PROCESSADOR.data_memory_inst.memory[byte_addr+1],
+                           dut.PROCESSADOR.data_memory_inst.memory[byte_addr+2],
+                           dut.PROCESSADOR.data_memory_inst.memory[byte_addr+3]};
+            
+            if (actual_value !== expected_value) begin
+                error_count = error_count + 1;
+                $display("================================================================");
+                $display("[%0d] FAIL: %s", test_count, test_name);
+                $display("   Memory Addr: 0x%02h", byte_addr);
+                $display("   Expected:    0x%08h", expected_value);
+                $display("   Actual:      0x%08h", actual_value);
+                $display("================================================================");
+            end else begin
+                $display("[%0d] PASS: %s", test_count, test_name);
+                $display("   Memory[0x%02h] = 0x%08h", byte_addr, actual_value);
+            end
+        end
+    endtask
+
+    // --- Task: Verifica o PC ---
+    task check_pc;
+        input [31:0] expected_pc;
+        input [8*60:1] test_name;
+        reg [31:0] actual_pc;
+        begin
+            test_count = test_count + 1;
+            actual_pc = dut.PROCESSADOR.pc_out;
+            
+            if (actual_pc !== expected_pc) begin
+                error_count = error_count + 1;
+                $display("================================================================");
+                $display("[%0d] FAIL: %s", test_count, test_name);
+                $display("   Expected PC: 0x%08h", expected_pc);
+                $display("   Actual PC:   0x%08h", actual_pc);
+                $display("================================================================");
+            end else begin
+                $display("[%0d] PASS: %s", test_count, test_name);
+                $display("   PC = 0x%08h", actual_pc);
+            end
+        end
+    endtask
+
+    // --- Task: Verifica o display HEX (writeData) ---
+    task check_hex_display;
+        input [15:0] expected_value;
+        input [8*60:1] test_name;
+        reg [15:0] actual_value;
+        begin
+            test_count = test_count + 1;
+            actual_value = read_hex_display(0);
+            
+            if (actual_value !== expected_value) begin
+                error_count = error_count + 1;
+                $display("================================================================");
+                $display("[%0d] FAIL: %s", test_count, test_name);
+                $display("   Expected Display: 0x%04h", expected_value);
+                $display("   Actual Display:   0x%04h", actual_value);
+                $display("================================================================");
+            end else begin
+                $display("[%0d] PASS: %s", test_count, test_name);
+                $display("   HEX Display = 0x%04h", actual_value);
+            end
+        end
+    endtask
+
+    // --- Task: Mostra o estado completo do processador ---
+    task display_processor_state;
+        input [8*80:1] label;
+        begin
+            $display("\n****************************************************************");
+            $display("   %s", label);
+            $display("****************************************************************");
+            $display("   PC = 0x%08h", dut.PROCESSADOR.pc_out);
+            $display("   Instruction = 0x%08h", dut.PROCESSADOR.instruction_memory_inst.instruction);
+            $display("   ---");
+            $display("   $8  (t0) = 0x%08h", dut.PROCESSADOR.bancoRegistradores_inst.registers[8]);
+            $display("   $9  (t1) = 0x%08h", dut.PROCESSADOR.bancoRegistradores_inst.registers[9]);
+            $display("   $16 (s0) = 0x%08h", dut.PROCESSADOR.bancoRegistradores_inst.registers[16]);
+            $display("   ---");
+            $display("   Mem[0x00] = 0x%02h%02h%02h%02h", 
+                     dut.PROCESSADOR.data_memory_inst.memory[0], dut.PROCESSADOR.data_memory_inst.memory[1],
+                     dut.PROCESSADOR.data_memory_inst.memory[2], dut.PROCESSADOR.data_memory_inst.memory[3]);
+            $display("   Mem[0x04] = 0x%02h%02h%02h%02h",
+                     dut.PROCESSADOR.data_memory_inst.memory[4], dut.PROCESSADOR.data_memory_inst.memory[5],
+                     dut.PROCESSADOR.data_memory_inst.memory[6], dut.PROCESSADOR.data_memory_inst.memory[7]);
+            $display("   ---");
+            $display("   HEX Display (writeData) = 0x%04h", read_hex_display(0));
+            $display("****************************************************************\n");
+        end
+    endtask
+
+    // --- Bloco Principal de Testes ---
+    initial begin
+        $display("\n\n");
+        $display("####################################################################");
+        $display("###   TESTBENCH: Pratica 8 - Processador MIPS Monociclo        ###");
+        $display("####################################################################");
+        $display("\n");
+
+        // === INICIALIZAÇÃO ===
+        SW_tb = 18'b0;
+        SW_tb[17] = 1'b1; // Ativa reset global
+        SW_tb[0] = 1'b1;  // Ativa reset do divisor
+
+        $display(">>> Aplicando reset...");
+        wait_fast_clocks(20);
+
+        SW_tb[17] = 1'b0; // Libera reset global
+        SW_tb[0]  = 1'b0; // Libera divisor de clock
+        $display(">>> Reset liberado. Processador iniciando...\n");
+
+        // Aguarda inicialização
+        wait_fast_clocks(2);
+        
+        display_processor_state("ESTADO INICIAL (Apos Reset)");
+
+        // ================================================================
+        // INSTRUÇÃO 1: lw $8, 0($16)
+        // Carrega Mem[0] (0x10) -> $8
+        // ================================================================
+        instruction_num = instruction_num + 1;
+        $display("\n\n");
+        $display("====================================================================");
+        $display("   INSTRUCAO 1: lw $8, 0($16)");
+        $display("   PC = 0x00");
+        $display("====================================================================");
+        
+        // LW mostra o dado lido -> 0010 (Valor limpo)
+        check_hex_display(16'h0010, "Display mostra writeData = Mem[0] (0010)");
+        
+        wait_slow_clocks(1);
+        wait_fast_clocks(2);
+        
+        display_processor_state("APOS INSTRUCAO 1");
+        check_pc(32'h00000001, "PC apos lw");
+        check_register(8, 32'h00000010, "Registrador $8 apos lw (0010)");
+
+        // ================================================================
+        // INSTRUÇÃO 2: sw $9, 0($16)
+        // Salva $9 (0x05) -> Mem[0]
+        // ================================================================
+        instruction_num = instruction_num + 1;
+        $display("\n\n");
+        $display("====================================================================");
+        $display("   INSTRUCAO 2: sw $9, 0($16)");
+        $display("   PC = 0x04");
+        $display("====================================================================");
+        
+        // SW mostra o endereço calculado pela ULA (0x0000)
+        check_hex_display(16'h0000, "Display mostra ALU Result (Address 0)");
+        
+        wait_slow_clocks(1);
+        wait_fast_clocks(2);
+        
+        display_processor_state("APOS INSTRUCAO 2");
+        check_pc(32'h00000002, "PC apos sw");
+        check_memory(6'h00, 32'h00000005, "Memoria[0] apos sw (0005)");
+
+        // ================================================================
+        // INSTRUÇÃO 3: add $8, $16, $9
+        // $8 = $16 (0) + $9 (5) = 5
+        // ================================================================
+        instruction_num = instruction_num + 1;
+        $display("\n\n");
+        $display("====================================================================");
+        $display("   INSTRUCAO 3: add $8, $16, $9");
+        $display("   PC = 0x08");
+        $display("====================================================================");
+        
+        // ADD mostra o resultado da ULA (0 + 5 = 0005)
+        check_hex_display(16'h0005, "Display mostra resultado add (0005)");
+        
+        wait_slow_clocks(1);
+        wait_fast_clocks(2);
+        
+        display_processor_state("APOS INSTRUCAO 3");
+        check_pc(32'h00000003, "PC apos add");
+        check_register(8, 32'h00000005, "Registrador $8 apos add (0005)");
+
+        // ================================================================
+        // INSTRUÇÃO 4: sw $8, 4($16)
+        // Salva $8 (5) -> Mem[4]
+        // ================================================================
+        instruction_num = instruction_num + 1;
+        $display("\n\n");
+        $display("====================================================================");
+        $display("   INSTRUCAO 4: sw $8, 4($16)");
+        $display("   PC = 0x0C");
+        $display("====================================================================");
+        
+        // SW mostra o endereço calculado (0+4 = 0x0004)
+        check_hex_display(16'h0004, "Display mostra ALU Result (Address 4)");
+        
+        wait_slow_clocks(1);
+        wait_fast_clocks(2);
+        
+        display_processor_state("APOS INSTRUCAO 4");
+        check_pc(32'h00000004, "PC apos sw");
+        check_memory(6'h04, 32'h00000005, "Memoria[4] apos sw (0005)");
+
+        // ================================================================
+        // INSTRUÇÃO 5: lw $9, 4($16)
+        // Carrega Mem[4] (5) -> $9
+        // ================================================================
+        instruction_num = instruction_num + 1;
+        $display("\n\n");
+        $display("====================================================================");
+        $display("   INSTRUCAO 5: lw $9, 4($16)");
+        $display("   PC = 0x10");
+        $display("====================================================================");
+        
+        // LW mostra o dado lido da memória (0005)
+        check_hex_display(16'h0005, "Display mostra writeData = $9[15:0] (0005)");
+        
+        wait_slow_clocks(1);
+        wait_fast_clocks(2);
+        
+        display_processor_state("APOS INSTRUCAO 5");
+        check_pc(32'h00000005, "PC apos lw");
+        check_register(9, 32'h00000005, "Registrador $9 apos lw (0005)");
+
+        // ================================================================
+        // ESTADO FINAL
+        // ================================================================
+        $display("\n\n");
+        display_processor_state("ESTADO FINAL DO PROCESSADOR");
+
+        // --- Relatório Final ---
+        $display("\n\n");
+        $display("####################################################################");
+        if (error_count == 0) begin
+            $display("###   RESULTADO: TODOS OS %0d TESTES PASSARAM!                 ###", test_count);
+        end else begin
+            $display("###   RESULTADO: %0d DE %0d TESTES FALHARAM!                   ###", error_count, test_count);
+        end
+        $display("####################################################################");
+        $display("\n");
+
+        wait_fast_clocks(50);
+        $finish;
+    end
+
+endmodule
+
+################################################################################
+# ARQUIVO: TopProjeto.v
+################################################################################
+
+/*
+    Alunos: Rafael Eustáquio e Wescley Júnior
+    Prática 6
+    Módulo: TopProjeto
+    Data: 22/10/2025
+
+    Guia de pinagem / Controles:
+    - CLOCK_50: clock principal da placa (~50 MHz)
+    - SW[0]    : Hold do clock dividido (segura o clock lento em 0 enquanto pressionado)
+    - SW[17]   : Reset global do sistema (reseta PC, registradores e memória de dados)
+
+    Displays de 7 segmentos :
+    - HEX7: PC[3:0] (nibble menos significativo do PC)
+    - HEX6: ALUOp como letra (A/E/O/b/S/-)
+
+    - HEX5: primeiro operando: Read1[3:0]
+    - HEX4: segundo operando: Read2[3:0] ou Imm[3:0] se ALUSrc=1
+
+    - HEX3..HEX0: valor do writeData (valor que será guardado em ) em hexadecimal (result[15:0])
+
+    LEDs vermelhos (LEDR[17:0]):
+    - LEDR[0]: clock dividido (pisca indicando 0/1)
+    - LEDR[17:1]: desligados (0)
+*/
+
+module TopProjeto(
+    input CLOCK_50,
+    input [17:0] SW,
+    output [0:6] HEX0, HEX1, HEX2, HEX3, HEX4, HEX5, HEX6, HEX7,
+    output [17:0] LEDR
+);
+    /*
+        Sinais internos
+    */
+    wire clock;
+    wire reset_clk;     // SW0: segura o clock dividido (mantém clock=0 enquanto pressionado)
+    wire reset_global;  // SW17: reset do sistema (PC, regs, data memory)
+    wire [31:0] write_data;
+    wire [31:0] pc_value;
+    wire [31:0] read1_value;
+    wire [31:0] read2_value;
+    wire [31:0] imm_value;
+    wire [2:0] alu_op;
+    wire ALUSrc;
+
+    assign reset_clk    = SW[0];
+    assign reset_global = SW[17];
+
+    /*
+        Instâncias dos módulos
+    */
+    divisorFrequencia #(.MAX_COUNT(25_000_000)) FREQUENCIA(CLOCK_50, reset_clk, clock);
+	processador PROCESSADOR(
+		.clock(clock),
+        .reset(reset_global),
+        .write_data_out(write_data),
+        .pc_out(pc_value),
+        .read1_out(read1_value),
+        .read2_out(read2_value),
+        .imm_out(imm_value),
+        .alu_src(ALUSrc),
+        .operation(alu_op)
+	);
+
+    /*
+        Displays
+    */
+
+    // HEX7: valor atual do PC (apenas 4 LSB)
+    hex_display HEX7_DISPLAY(pc_value[3:0], HEX7);
+
+    // HEX6: ALUOp como letra (A/E/O/b/S/-)
+    aluop_7seg HEX6_DISPLAY(.aluop(alu_op), .seg(HEX6));
+
+    // HEX5: primeiro operando lido (Read1)
+    hex_display HEX5_DISPLAY(read1_value[3:0], HEX5);
+
+    // HEX4: segundo operando lido (Read2) ou constante (Imm) se ALUSrc=1
+    wire [3:0] op2_nibble;
+    assign op2_nibble = ALUSrc ? imm_value[3:0] : read2_value[3:0];
+    hex_display HEX4_DISPLAY(op2_nibble, HEX4);
+
+    // Resultado da ALU (16 LSB) nos displays HEX3..HEX0
+    hex_display HEX0_DISPLAY(write_data[3:0], HEX0);
+    hex_display HEX1_DISPLAY(write_data[7:4], HEX1);
+    hex_display HEX2_DISPLAY(write_data[11:8], HEX2);
+    hex_display HEX3_DISPLAY(write_data[15:12], HEX3);
+
+    // LEDs: LEDR[0] indica clock lento; demais desligados
+    assign LEDR[0] = clock;
+    assign LEDR[17:1] = {17{1'b0}};
+	
+endmodule
+
+
+
+################################################################################
+# ARQUIVO: ULA32bits.v
+################################################################################
+
+module ULA32bits#(parameter WIDTH = 32)(a, b, ALUop, zero, result, overflow);
+	input [WIDTH-1:0] a, b;
+	input [2:0] ALUop;
+	output [WIDTH-1:0] result;
+	output overflow, zero;
+	
+	wire [WIDTH-1:0] ANDS, ORS, SOMASUBS, B_barrado, slt_out;
+	wire carryfinal;
+	
+	// module AND32 (op1, op2, s);
+	and32bits #(.WIDTH(WIDTH)) andfinal(a, b, ANDS);
+	
+	// module OR32 (op1, op2, s);
+	or32bits #(.WIDTH(WIDTH)) orfinal(a, b, ORS);
+	
+	// module MUX21(I0, I1, S, s);
+	mux232bits #(.WIDTH(WIDTH)) mux2132bfinal(b, ~b, ALUop[2], B_barrado);
+	
+	// module adder32b(op1, op2, op3, cout, overflow, sum);
+	adder32bits #(.WIDTH(WIDTH)) somasubfinal(a, B_barrado, ALUop[2], carryfinal, overflow, SOMASUBS);
+
+	assign slt_out = { {WIDTH-1{1'b0}}, overflow ^ SOMASUBS[WIDTH-1] };
+
+	// module MUX81( I0,   I1,  I2,       I3,    I4,    I5,    I6,       I7,   S,     s);
+	mux832bits #(.WIDTH(WIDTH)) mux81final(ANDS, ORS, SOMASUBS, {WIDTH{1'b0}}, {WIDTH{1'b0}}, {WIDTH{1'b0}}, SOMASUBS, slt_out, ALUop, result);
+	
+	assign zero = ~| result;	
+endmodule
+
+================================================================================
+FIM DA CONCATENAÇÃO
+Total de arquivos processados: 23
+================================================================================

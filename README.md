@@ -99,4 +99,4 @@ Para a execução correta deste teste, o banco de registradores (`bancoRegistrad
 
 ## Autores
 * **Rafael Eustáquio**
-* **Wescley Júnior**
+* **Wescley Júnior** — [wescley.dev](https://wescley.dev)
